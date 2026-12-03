@@ -6,9 +6,12 @@ Slack Status CLI - Update Slack presence, status, and DND across multiple worksp
 import argparse
 import json
 import logging
+import math
 import os
+import re
 import sys
-from typing import Dict, List, Optional, Union
+from datetime import datetime, timedelta
+from typing import List, Optional
 
 try:
     import yaml
@@ -18,6 +21,9 @@ except ImportError:
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+
+
+UNTIL_PATTERN = re.compile(r'^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$', re.IGNORECASE)
 
 
 def setup_logging(verbose: bool = False) -> None:
@@ -105,6 +111,68 @@ def load_all_tokens(config_path: Optional[str] = None) -> List[str]:
     return all_tokens
 
 
+def parse_until(value: str, now: datetime) -> datetime:
+    """Resolve a clock time such as '5pm', '5:30pm', '17:00' or '5' to its next occurrence after now.
+
+    A time with no am/pm and an hour of 1-12 is ambiguous, so whichever of the morning and evening
+    readings comes first is used. A leading zero or an hour above 12 is read as 24-hour time.
+    A time that has already passed today resolves to tomorrow.
+
+    Raises ValueError if the value is not a clock time.
+    """
+    match = UNTIL_PATTERN.match(value.strip())
+    if not match:
+        raise ValueError(f"Cannot read time '{value}'. Use a clock time such as 5pm, 5:30pm or 17:00")
+
+    hour = int(match.group(1))
+    minute = int(match.group(2) or 0)
+    meridiem = (match.group(3) or '').lower()[:1]
+    is_24_hour = hour > 12 or match.group(1).startswith('0')
+
+    if minute > 59 or hour > 23 or (meridiem and not 1 <= hour <= 12):
+        raise ValueError(f"'{value}' is not a valid clock time")
+
+    if meridiem:
+        hours = [hour % 12 + (12 if meridiem == 'p' else 0)]
+    elif is_24_hour:
+        hours = [hour]
+    else:
+        hours = [hour % 12, hour % 12 + 12]
+
+    candidates = []
+    for candidate_hour in hours:
+        candidate = now.replace(hour=candidate_hour, minute=minute, second=0, microsecond=0)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        candidates.append(candidate)
+
+    return min(candidates)
+
+
+def format_clock_time(moment: datetime) -> str:
+    """Format a time compactly for status text, e.g. '5pm' or '5:30pm'."""
+    hour = moment.hour % 12 or 12
+    minutes = f":{moment.minute:02d}" if moment.minute else ''
+    suffix = 'am' if moment.hour < 12 else 'pm'
+    return f"{hour}{minutes}{suffix}"
+
+
+def apply_until(args: argparse.Namespace, now: datetime) -> datetime:
+    """Translate --until into a DND duration, a status expiry, and an 'until TIME' status suffix.
+
+    Returns the resolved end time. Raises ValueError if the time cannot be read.
+    """
+    until_at = parse_until(args.until, now)
+
+    # Round up so DND never ends before the stated time.
+    args.dnd_on = max(1, math.ceil((until_at.timestamp() - now.timestamp()) / 60))
+    args.status_expires_at = int(until_at.timestamp())
+    if args.status_text:
+        args.status_text = f"{args.status_text} until {format_clock_time(until_at)}"
+
+    return until_at
+
+
 def set_presence(client: WebClient, presence: str, dry_run: bool = False) -> bool:
     """Set Slack presence (auto/away)."""
     if dry_run:
@@ -126,7 +194,10 @@ def set_presence(client: WebClient, presence: str, dry_run: bool = False) -> boo
 
 def set_status(client: WebClient, text: Optional[str] = None, 
                emoji: Optional[str] = None, expiration: int = 0, dry_run: bool = False) -> bool:
-    """Set Slack status message and emoji."""
+    """Set Slack status message and emoji.
+
+    expiration is the Unix timestamp at which Slack clears the status; 0 means it never expires.
+    """
     profile = {}
     
     if text is not None:
@@ -137,6 +208,7 @@ def set_status(client: WebClient, text: Optional[str] = None,
         # Clear status
         profile['status_text'] = ''
         profile['status_emoji'] = ''
+        expiration = 0
     
     profile['status_expiration'] = expiration
     
@@ -214,7 +286,7 @@ def process_workspace(token: str, workspace_idx: int, args) -> bool:
     
     # Set status
     if not set_status(client, args.status_text, args.status_emoji, 
-                     args.status_expiration, args.dry_run):
+                     args.status_expires_at, args.dry_run):
         success = False
     
     # Handle DND
@@ -232,6 +304,7 @@ def main() -> None:
         epilog="""
 Examples:
   %(prog)s --status-text "In a meeting" --status-emoji ":calendar:" --dnd-on 60
+  %(prog)s --status-text "Deep Work" --status-emoji ":brain:" --until 5pm
   %(prog)s --presence away --dnd-off
   %(prog)s --dry-run --verbose
   %(prog)s --config config.json --status-text "Working from home" --status-expiration 480
@@ -239,7 +312,9 @@ Examples:
 Configuration:
   Tokens can be provided via:
   - SLACK_TOKENS environment variable (comma-separated)
-  - Config file with {"tokens": ["xoxp-...", "xoxp-..."]}
+  - Config file with {"tokens": ["xoxp-...", "xoxp-..."]}, passed with --config
+  - config.json, config.yml or config.yaml beside this script when --config is not given
+  Tokens from both sources are combined.
         """)
     
     parser.add_argument('--status-text', 
@@ -254,6 +329,9 @@ Configuration:
                        help='Enable DND for specified minutes')
     parser.add_argument('--dnd-off', action='store_true',
                        help='Disable DND')
+    parser.add_argument('--until', metavar='TIME',
+                       help='Clock time such as 5pm, 5:30pm or 17:00. Enables DND until then, expires the '
+                            'status then, and appends "until TIME" to the status text')
     parser.add_argument('--config',
                        help='Path to config file (JSON or YAML)')
     parser.add_argument('--dry-run', action='store_true',
@@ -266,9 +344,25 @@ Configuration:
     # Validate DND options
     if args.dnd_on is not None and args.dnd_off:
         parser.error("Cannot specify both --dnd-on and --dnd-off")
+    if args.until is not None and args.dnd_on is not None:
+        parser.error("Cannot specify both --until and --dnd-on")
+    if args.until is not None and args.status_expiration:
+        parser.error("Cannot specify both --until and --status-expiration")
     
     # Setup logging
     setup_logging(args.verbose)
+    
+    # Slack expects the status expiry as a Unix timestamp, so convert the relative options here
+    now = datetime.now()
+    args.status_expires_at = 0
+    if args.status_expiration:
+        args.status_expires_at = int(now.timestamp()) + args.status_expiration * 60
+    if args.until is not None:
+        try:
+            until_at = apply_until(args, now)
+        except ValueError as e:
+            parser.error(str(e))
+        logging.info(f"Until {until_at:%a %b %d, %I:%M %p}: {args.dnd_on} minutes from now")
     
     # Load tokens
     global tokens

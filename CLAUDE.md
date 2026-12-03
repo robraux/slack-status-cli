@@ -1,32 +1,31 @@
-# Python Project - Development Guidelines
+# Slack Status CLI - Development Guidelines
+
+A single-file Python CLI. All application code lives in the executable script `slack-status`, which has no `.py` extension so it runs as a command.
 
 ## Build & Run Commands
-- Install dependencies: `poetry install`
-- Run application: `python -m <project_name>`
-- Run single test: `poetry run pytest tests/path/to/test_file.py::TestClass::test_function -v`
-- Run all tests: `poetry run pytest tests`
-- Lint: `poetry run ruff .`
-- Type check: `poetry run mypy <project_name>`
-- Format: `poetry run black .`
+- Install runtime dependencies: `pip install -r requirements.txt`
+- Install development tools: `pip install -r requirements-dev.txt` (this also installs the runtime dependencies)
+- Run application: `./slack-status --help`
+- Run all tests: `python3 -m pytest tests`
+- Run single test: `python3 -m pytest tests/test_until_option.py::test_format_clock_time -v`
+- Lint: `python3 -m ruff check slack-status tests`. Name the script explicitly, because ruff only finds `.py` files on its own and `ruff check .` skips it.
 
 ## Code Style Guidelines
 - Use **type hints** everywhere (functions, classes, variables)
 - **Imports**: Use isort order, with absolute imports
 - **Naming**: snake_case for variables/functions, PascalCase for classes
 - Use descriptive names with auxiliary verbs (is_active, has_permission)
-- **Async**: Use `async def` for I/O operations; `await` all async calls
+- **I/O**: Slack calls are synchronous, through `slack_sdk.WebClient`. Keep new calls synchronous so the script stays a plain run-and-exit command.
 - **Errors**: Handle errors at function start; use early returns and guard clauses
 - Use **PEP 257 docstrings** for all functions and classes
 - **String formatting**: Always use f-strings
 - Line length: 120 characters maximum
-- **Tests**: Write unique test filenames; use `@pytest.mark.anyio` for async tests
+- **Tests**: Write unique test filenames. The script cannot be imported by name, so each test file loads it with `importlib` (see `load_cli` in `tests/test_until_option.py`).
 
 ## Development Tools
-- **Poetry** for dependency management and virtual environments
-- **Ruff** for fast linting and code quality checks
-- **Black** for consistent code formatting
-- **mypy** for static type checking
-- **pytest** for testing with async support via anyio
+- **pip** with `requirements.txt` (runtime) and `requirements-dev.txt` (development) for dependencies. Versions are minimums, not pins.
+- **Ruff** for linting
+- **pytest** for testing
 
 ## Best Practices
 - Follow **single responsibility principle** for functions and classes
@@ -36,21 +35,15 @@
 - Use **dependency injection** for better testability
 - Follow **12-factor app principles** for configuration management
 
-## Project Structure (Customize as needed)
+## Project Structure
 ```
-project/
-├── src/<project_name>/     # Main application code
-├── tests/                  # Test files
-├── docs/                   # Documentation
-├── pyproject.toml          # Poetry configuration
-└── README.md              # Project documentation
+slack-status-cli/
+├── slack-status            # The CLI: all application code
+├── tests/                  # pytest tests
+├── docs/prd.md             # Product requirements
+├── requirements.txt        # Runtime dependencies
+├── requirements-dev.txt    # Development tools
+├── config.example.json     # Example token config; config.json is gitignored
+├── LICENSE                 # MIT license
+└── README.md               # User documentation
 ```
-
-## Additional Guidelines (Project-Specific)
-<!-- Add project-specific guidelines below -->
-
-### Architecture Notes
-<!-- Document your project's architecture choices here -->
-
-### Detailed Patterns
-<!-- Add imports to detailed pattern files as needed -->

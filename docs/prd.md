@@ -1,56 +1,68 @@
-# Goal
+# Slack Status CLI: Product Requirements
 
-Write and document a Python script that can update my Slack presence, status message/emoji and Do Not Disturb (DND) settings across multiple workspaces in one command.
+## Goal
 
-## Environment and constraints:
-	1.	Use the official Slack Python SDK (slack_sdk), which provides wrappers around the Web API methods.
-	2.	My user OAuth tokens for each workspace should not be hard‑coded.  The script must load them from a configuration file or environment variables.  A simple way is to accept a JSON or YAML config file mapping each workspace name to its user token (e.g., { "personal": "xoxp-...", "metaprop": "xoxp-..." }) and read it at startup.  If no config is provided, the script can look for environment variables like SLACK_TOKEN_PERSONAL, SLACK_TOKEN_METAPROP, etc.
-	3.	By default, the script should set presence to “auto” (active/online) and clear any status message or DND settings if no options are provided.
+A Python script that updates Slack presence, status text and emoji, and Do Not Disturb (DND) across multiple workspaces in one command, documented in `README.md`.
 
-##Slack API usage:
-– For presence, call users.setPresence with presence="auto" for online or presence="away" for away ￼.
-– For DND, use dnd.setSnooze with a num_minutes value to enable snooze and dnd.endDnd to turn it off ￼.
-– For status, call users.profile.set with a JSON profile payload containing status_text, status_emoji and status_expiration (0 for no expiration).
-Make sure to pass the appropriate user token in the Authorization header or when instantiating slack_sdk.WebClient.
+## Environment and constraints
 
-##Script behaviour:
-– Accept command‑line options or arguments for:
-• --status-text (string) – optional custom status message.
-• --status-emoji (string) – optional emoji (e.g., :coffee:).
-• --presence (choices: auto, away) – optional presence override.
-• --dnd (integer) – optional DND duration in minutes.  If supplied, enable DND for that many minutes; if omitted, leave DND unchanged.
-• --workspaces (comma‑separated list) – optional subset of workspace names to target; if omitted, operate on all configured workspaces.
-• --config (file path) – optional path to the JSON/YAML config with tokens.
-– The script should iterate through the selected workspaces, instantiate a WebClient with each token, and make the relevant API calls.
-– Include basic error handling: if an API call returns an error (e.g., invalid_scope or rate limit), log it and continue to the next workspace.
-– Add a --dry-run flag that prints what would be done without calling the API (useful for testing).
+1. Use the official Slack Python SDK (`slack_sdk`), which wraps the Web API methods.
+2. User OAuth tokens are never hard-coded. The script loads them from:
+   - the `SLACK_TOKENS` environment variable, as a comma-separated list
+   - a JSON or YAML config file of the form `{"tokens": ["xoxp-...", "xoxp-..."]}`
 
-##Defaults:
-– If --status-text and --status-emoji are not provided, clear any existing status.
-– If --presence is not provided, set presence to auto (active).
-– If --dnd is not provided, leave DND unchanged.
+   When both sources are present, their tokens are combined and duplicates are dropped. Without `--config`, the script looks beside itself for `config.json`, then `config.yml`, then `config.yaml`.
+3. Every run targets every configured token. Tokens carry no workspace names, and there is no option to select a subset of workspaces.
+4. With no options, the script sets presence to `auto`, clears the status, and leaves DND unchanged.
 
+## Slack API usage
 
-## Resources to Read
-	1.	Presence API usage:
-– Educative “Manipulate Presence” lesson – explains that users.setPresence accepts auto or away, and shows how to call the endpoint with a user token ￼.
-Link: https://www.educative.io/courses/automations-with-the-slack-api-in-javascript/manipulate-presence
-	2.	Do Not Disturb (DND) examples:
-– Owen Rumney’s Home Assistant article – demonstrates calling dnd.setSnooze with num_minutes to enable DND and dnd.endDnd to disable it, and shows updating presence via users.setPresence ￼.
-Link: https://www.owenrumney.co.uk/home-assistant-status-setter/
-	3.	Status message update example:
-– SlackStatusChanger Python script – a simple example of using the Slack SDK’s users_profile_set method to set status_text, status_emoji and status_expiration in a user’s profile.
-Link: https://raw.githubusercontent.com/doitintl/SlackStatusChanger/main/main.py
-	4.	Multi‑workspace configuration pattern:
-– slack‑status (greenstatic) README – explains creating a Slack app, obtaining a user token via slack-status init, and shows a sample config file listing multiple workspaces with tokens and groups ￼ ￼.
-Link: https://raw.githubusercontent.com/greenstatic/slack-status/master/README.md
-	5.	Alternative CLI for reference:
-– slack‑status‑cli README – lists the scopes required for a Slack app, and demonstrates commands such as st away --dnd <duration> for setting away status with DND ￼ ￼.
-Link: https://raw.githubusercontent.com/yankeexe/slack-status-cli/master/README.md
-    6. Slack API presence and status
-    Link: https://api.slack.com/apis/presence-and-status
+- **Presence**: `users.setPresence` with `presence="auto"` for online or `presence="away"` for away.
+- **DND**: `dnd.setSnooze` with `num_minutes`, counted from now, to turn DND on, and `dnd.endDnd` to turn it off.
+- **Status**: `users.profile.set` with a profile payload of `status_text`, `status_emoji`, and `status_expiration`. `status_expiration` is the Unix timestamp at which Slack clears the status, and `0` means it never expires. `status_text` holds up to 100 characters. Empty strings for both text and emoji clear the status.
 
-# Output
-- The script should be self‑contained in one .py file, include clear function definitions (e.g., set_presence(), set_status(), set_dnd()), and provide a helpful usage message when run with --help.
-- The README.md should reflect how to setup and use the application.
+Each call uses a `slack_sdk.WebClient` built with that workspace's user token (`xoxp-`). The required user token scopes are `users:write`, `users.profile:write`, and `dnd:write`.
 
+## Script behaviour
+
+Command-line options:
+
+- `--status-text` (string): optional status message.
+- `--status-emoji` (string): optional emoji, such as `:coffee:`.
+- `--status-expiration` (integer): minutes from now until the status expires. `0`, the default, means never. The script converts this to the timestamp Slack expects.
+- `--presence` (`auto` or `away`): presence to set. Defaults to `auto`.
+- `--dnd-on` (integer): enable DND for that many minutes.
+- `--dnd-off` (flag): disable DND. Cannot be combined with `--dnd-on`.
+- `--until` (clock time such as `5pm`, `5:30pm`, or `17:00`): enable DND until that time, expire the status at that time, and append "until TIME" to the status text. The time is read in the local timezone and resolves to its next occurrence, so a time already passed today means tomorrow. A time with no am/pm and an hour of 1 to 12 uses whichever of its two readings comes first. Cannot be combined with `--dnd-on` or `--status-expiration`. Combined with `--dnd-off`, it sets the expiring status and turns DND off.
+- `--config` (file path): JSON or YAML config file with tokens.
+- `--dry-run` (flag): log what would be done without calling the API.
+- `--verbose` (flag): debug logging.
+
+Processing:
+
+- The script iterates through all tokens, builds a `WebClient` for each, and sets presence, then status, then DND.
+- If an API call returns an error such as `missing_scope` or `invalid_auth`, the script logs it and continues with the remaining calls and workspaces. The exit code is 1 if any workspace had a failure or no tokens were found.
+
+## Defaults
+
+- If `--status-text` and `--status-emoji` are not provided, clear any existing status.
+- If `--presence` is not provided, set presence to `auto` (active).
+- If none of `--dnd-on`, `--dnd-off`, and `--until` is provided, leave DND unchanged.
+- If neither `--status-expiration` nor `--until` is provided, the status never expires.
+
+## Deliverables
+
+- One self-contained executable file named `slack-status`, with no `.py` extension so it can be called by name. It has separate functions for each concern (`set_presence()`, `set_status()`, `set_dnd()`) and a usage message under `--help`.
+- A `README.md` covering setup and use.
+- pytest tests under `tests/` for the time parsing.
+
+## Resources
+
+1. Slack method reference for status: https://docs.slack.dev/reference/methods/users.profile.set
+2. Slack method reference for DND snooze: https://docs.slack.dev/reference/methods/dnd.setSnooze
+3. Slack guide to presence and status: https://api.slack.com/apis/presence-and-status
+4. Educative "Manipulate Presence" lesson, on calling `users.setPresence` with a user token: https://www.educative.io/courses/automations-with-the-slack-api-in-javascript/manipulate-presence
+5. Owen Rumney's Home Assistant article, an example of `dnd.setSnooze`, `dnd.endDnd`, and `users.setPresence`: https://www.owenrumney.co.uk/home-assistant-status-setter/
+6. SlackStatusChanger, an example of `users_profile_set` in the Slack SDK: https://raw.githubusercontent.com/doitintl/SlackStatusChanger/main/main.py
+7. slack-status by greenstatic, a multi-workspace config pattern: https://raw.githubusercontent.com/greenstatic/slack-status/master/README.md
+8. slack-status-cli by yankeexe, an alternative CLI that lists required scopes: https://raw.githubusercontent.com/yankeexe/slack-status-cli/master/README.md

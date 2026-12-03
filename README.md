@@ -1,15 +1,15 @@
 # Slack Status CLI
 
-A Python CLI tool to update your Slack presence, status message/emoji, and Do Not Disturb (DND) settings across multiple workspaces with a single command.
+A Python command-line tool that sets your Slack presence, status text and emoji, and Do Not Disturb (DND) across several workspaces with one command.
 
 ## Features
 
-- **Multi-workspace support**: Update status across all your Slack workspaces simultaneously
-- **Flexible token management**: Load tokens from environment variables or config files
-- **Complete status control**: Set presence (auto/away), custom status messages, emojis, and DND
-- **Dry run mode**: Preview changes before applying them
-- **Comprehensive error handling**: Continues processing other workspaces if one fails
-- **Multiple config formats**: Supports JSON and YAML configuration files
+- **Multi-workspace**: one command updates every workspace you have a token for.
+- **Token loading**: tokens come from an environment variable, a JSON or YAML config file, or both.
+- **Status control**: presence (auto or away), status text and emoji, status expiry, and DND.
+- **Clock-time mode**: `--until 5pm` turns DND on until 5pm, expires the status at 5pm, and writes "until 5pm" into the status text.
+- **Dry run**: preview the calls a command would make without contacting Slack.
+- **Per-workspace error handling**: a failure in one workspace is logged and the others still run.
 
 ## Installation
 
@@ -29,32 +29,36 @@ A Python CLI tool to update your Slack presence, status message/emoji, and Do No
    chmod +x slack-status
    ```
 
+The script runs with whichever `python3` is first on your `PATH`, so install the dependencies into that interpreter.
+
 ## Setup
 
 ### Getting Slack Tokens
 
-You need a user OAuth token for each Slack workspace. To get these tokens:
+You need a user OAuth token for each Slack workspace:
 
-1. Go to [Slack API Apps](https://api.slack.com/apps)
-2. Create a new app for each workspace
-3. Add the following OAuth scopes under "User Token Scopes":
-   - `users:write` - Update your presence and status
-   - `users.profile:write` - Update your profile status
-   - `dnd:write` - Update your DND settings
-4. Install the app to your workspace
-5. Copy the "User OAuth Token" (starts with `xoxp-`)
+1. Go to [Slack API Apps](https://api.slack.com/apps).
+2. Create a new app for each workspace.
+3. Add these scopes under "User Token Scopes":
+   - `users:write`: set your presence
+   - `users.profile:write`: set your status
+   - `dnd:write`: turn DND on and off
+4. Install the app to your workspace.
+5. Copy the "User OAuth Token" (it starts with `xoxp-`).
 
 ### Token Configuration
 
-You can provide tokens in two ways:
+Tokens can come from an environment variable, a config file, or both. When both are present the tool combines them and drops duplicates.
 
 #### Option 1: Environment Variable
+
 ```bash
 export SLACK_TOKENS="xoxp-token1,xoxp-token2,xoxp-token3"
 ```
 
 #### Option 2: Configuration File
-Create a JSON or YAML file with your tokens:
+
+Create a JSON or YAML file with a `tokens` list. `config.example.json` is a starting point.
 
 **config.json:**
 ```json
@@ -73,104 +77,161 @@ tokens:
   - xoxp-your-work-workspace-token
 ```
 
+Pass the file with `--config PATH`. Without `--config`, the tool looks in the directory that holds the `slack-status` script for `config.json`, then `config.yml`, then `config.yaml`, and uses the first one that contains tokens. `config.json` is gitignored, so tokens kept there stay out of the repository.
+
+Every run targets all configured tokens. There is no option to pick a subset of workspaces.
+
 ## Usage
 
 ### Basic Examples
 
 ```bash
-# Deep Work mode - sets status, emoji, and DND for 3 hours
+# Deep Work for 3 hours: status, emoji, and DND for 180 minutes
 ./slack-status --status-text "Deep Work" --status-emoji ":brain:" --dnd-on 180
 
-# Clear status completely and disable DND (return to fully active)
+# Deep Work until 5pm: status reads "Deep Work until 5pm", and both the status and DND end at 5pm
+./slack-status --status-text "Deep Work" --status-emoji ":brain:" --until 5pm
+
+# Back to normal: presence auto, status cleared, DND off
 ./slack-status --dnd-off
 
-# Set status message and emoji
+# Set status text and emoji, leaving DND as it is
 ./slack-status --status-text "In a meeting" --status-emoji ":calendar:"
 
-# Set presence to away and enable DND for 1 hour
+# Go away and enable DND for 1 hour (also clears the status, since none is given)
 ./slack-status --presence away --dnd-on 60
 
-# Use a config file
+# Use a specific config file
 ./slack-status --config config.json --status-text "Working from home"
 
-# Preview changes without applying them
+# Preview a command without contacting Slack
 ./slack-status --dry-run --status-text "Testing" --verbose
 ```
 
 ### Command Line Options
 
 ```
---status-text TEXT         Status message text
---status-emoji EMOJI       Status emoji (e.g., :coffee:)  
---status-expiration MINUTES  Status expiration in minutes (0 = never, default: 0)
---presence {auto,away}     Set presence (default: auto)
---dnd-on MINUTES          Enable DND for specified minutes
---dnd-off                 Disable DND  
---config PATH             Path to config file (JSON or YAML)
---dry-run                 Preview actions without executing them
---verbose                 Enable verbose logging
---help                    Show help message
+--status-text TEXT           Status message text (Slack allows up to 100 characters)
+--status-emoji EMOJI         Status emoji (e.g., :coffee:)
+--status-expiration MINUTES  Minutes from now until Slack clears the status (0 = never, default: 0)
+--presence {auto,away}       Set presence (default: auto)
+--dnd-on MINUTES             Enable DND for the given number of minutes
+--dnd-off                    Disable DND
+--until TIME                 Clock time such as 5pm, 5:30pm or 17:00. Enables DND until then,
+                             expires the status then, and appends "until TIME" to the status text
+--config PATH                Path to config file (JSON or YAML)
+--dry-run                    Log the intended calls without contacting Slack
+--verbose                    Enable debug logging
+--help                       Show help message
 ```
+
+`--dnd-on` and `--dnd-off` cannot be combined. `--until` cannot be combined with `--dnd-on` or `--status-expiration`.
+
+### Until a Clock Time
+
+`--until` takes a time of day in your computer's local timezone and does three things: turns DND on until that time, sets the status to expire at that time, and appends "until TIME" to `--status-text`.
+
+- Accepted formats: `5pm`, `5:30pm`, `530pm`, `5p`, `17:00`, `1730`.
+- A time with no am/pm, such as `5` or `5:30`, means whichever of the morning and evening readings comes next. A leading zero (`09:00`) or an hour above 12 is read as 24-hour time.
+- A time that has already passed today means tomorrow, so `--until 9am` in the evening runs overnight. The first line of output shows the resolved day and time.
+- Add `--dnd-off` to set the expiring status without DND.
+- The "until 5pm" text is written in your local time. Teammates in other timezones read the same text, while the expiry Slack shows next to the status is converted to their timezone.
 
 ### Advanced Examples
 
 ```bash
-# Set temporary status that expires in 8 hours (480 minutes)
+# Status that Slack clears after 8 hours (480 minutes)
 ./slack-status --status-text "Working from home" --status-emoji ":house:" --status-expiration 480
 
-# Go away and enable DND until end of day
+# Go away with DND for the next 8 hours
 ./slack-status --presence away --dnd-on 480
 
-# Use YAML config with verbose output
+# Use a YAML config with debug output
 ./slack-status --config ~/.slack-status.yaml --status-text "Deep work" --verbose
 
-# Test configuration without making changes
+# Check that tokens load and see the planned calls, without contacting Slack
 ./slack-status --config config.json --dry-run --verbose
+```
+
+### Shell Shortcuts
+
+Shell functions turn common modes into one word. This zsh example gives each mode a default duration and accepts an optional end time, so `slack_deep` runs for 180 minutes and `slack_deep 5pm` runs until 5pm. Replace the path with the location of your clone.
+
+```zsh
+_slack_mode() {  # text, emoji, default minutes, optional end time
+  local cmd=/path/to/slack-status-cli/slack-status
+  if [[ -n "$4" ]]; then
+    "$cmd" --status-text "$1" --status-emoji "$2" --until "$4"
+  else
+    "$cmd" --status-text "$1" --status-emoji "$2" --dnd-on "$3"
+  fi
+}
+slack_deep()    { _slack_mode "Deep Work" ":brain:" 180 "$1" }
+slack_lunch()   { _slack_mode "Lunch Break" ":sandwich:" 45 "$1" }
+slack_meeting() { _slack_mode "Meeting" ":calendar:" 60 "$1" }
+
+alias slack_start="/path/to/slack-status-cli/slack-status --dnd-off"
+alias slack_end="/path/to/slack-status-cli/slack-status --presence away --dnd-off"
 ```
 
 ## Default Behavior
 
-- **Presence**: Set to `auto` (active/online) if not specified
-- **Status**: Cleared if `--status-text` and `--status-emoji` are not provided  
-- **DND**: Left unchanged if neither `--dnd-on` nor `--dnd-off` is specified
-- **Status Expiration**: Never expires (0) if not specified
+Every run sets presence and status in each workspace, including when those options are left out:
+
+- **Presence**: set to `auto` (active) unless `--presence away` is given.
+- **Status**: cleared when neither `--status-text` nor `--status-emoji` is given.
+- **Status expiry**: never, unless `--status-expiration` or `--until` is given.
+- **DND**: left unchanged unless `--dnd-on`, `--dnd-off`, or `--until` is given.
 
 ## Error Handling
 
-The tool will:
-- Continue processing remaining workspaces if one fails
-- Log specific error messages for troubleshooting
-- Return exit code 1 if any workspace fails to update
-- Handle rate limiting and common API errors gracefully
+- A failed call is logged with Slack's error code, and the tool continues with the remaining calls and workspaces.
+- The exit code is 1 if any workspace had a failure or no tokens were found, and 0 otherwise.
 
 ## Troubleshooting
 
 ### Common Issues
 
 1. **"No Slack tokens found"**
-   - Ensure `SLACK_TOKENS` environment variable is set, or
-   - Provide a valid config file with `--config`
+   - Set the `SLACK_TOKENS` environment variable, pass a config file with `--config`, or put a `config.json` beside the script.
+   - Check that the config file has a `tokens` list.
 
 2. **"missing_scope" errors**
-   - Your Slack app needs the required OAuth scopes (see Setup section)
-   - Reinstall your Slack app with the correct permissions
+   - Your Slack app needs the scopes listed in Setup.
+   - Reinstall the app to the workspace after adding scopes.
 
-3. **"invalid_auth" errors**  
-   - Check that your tokens are valid and haven't expired
-   - Ensure tokens start with `xoxp-` (user tokens, not bot tokens)
+3. **"invalid_auth" errors**
+   - Check that your tokens are valid and have not been revoked.
+   - Tokens must be user tokens, which start with `xoxp-`. Bot tokens do not work.
 
-4. **Rate limiting**
-   - The tool handles rate limits automatically with backoff
-   - Use `--verbose` to see detailed API responses
+4. **"too_long" errors**
+   - Slack limits status text to 100 characters, including the "until TIME" suffix that `--until` adds.
 
 ### Debug Mode
 
-Use `--verbose --dry-run` to troubleshoot without making changes:
+`--verbose` turns on debug logging, including the Slack SDK's request and response logs. Combine it with `--dry-run` to check token loading and the planned calls without changing anything. A dry run does not contact Slack, so it cannot tell you whether a token is valid.
 
 ```bash
 ./slack-status --config config.json --status-text "Test" --verbose --dry-run
 ```
 
+## Development
+
+Install the development tools, which also installs the runtime dependencies:
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+Run the tests and the linter:
+
+```bash
+python3 -m pytest tests
+python3 -m ruff check slack-status tests
+```
+
+The linter needs `slack-status` named explicitly, because the script has no `.py` extension. The whole tool lives in that one script, and `docs/prd.md` holds the requirements.
+
 ## License
 
-MIT License - see LICENSE file for details.
+MIT License. See the `LICENSE` file for details.
