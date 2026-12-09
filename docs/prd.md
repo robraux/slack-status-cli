@@ -14,6 +14,7 @@ A Python script that updates Slack presence, status text and emoji, and Do Not D
    When both sources are present, their tokens are combined and duplicates are dropped. Without `--config`, the script looks beside itself for `config.json`, then `config.yml`, then `config.yaml`.
 3. Every run targets every configured token. Tokens carry no workspace names, and there is no option to select a subset of workspaces.
 4. With no options, the script sets presence to `auto`, clears the status, and leaves DND unchanged.
+5. The script must run from any working directory, whichever Python version or virtual environment is active there. It runs through uv (`#!/usr/bin/env -S uv run --script`), declares its dependencies in an inline `# /// script` block, and pins them in `slack-status.lock`. It can also be run as `python3 slack-status` with an interpreter that has `requirements.txt` installed.
 
 ## Slack API usage
 
@@ -53,8 +54,9 @@ Processing:
 ## Deliverables
 
 - One self-contained executable file named `slack-status`, with no `.py` extension so it can be called by name. It has separate functions for each concern (`set_presence()`, `set_status()`, `set_dnd()`) and a usage message under `--help`.
+- `slack-status.lock`, the uv lock file that pins the script's dependencies.
 - A `README.md` covering setup and use.
-- pytest tests under `tests/` for the time parsing.
+- pytest tests under `tests/` for the time parsing and the script header.
 
 ## Resources
 

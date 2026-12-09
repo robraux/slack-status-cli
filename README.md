@@ -13,23 +13,35 @@ A Python command-line tool that sets your Slack presence, status text and emoji,
 
 ## Installation
 
-1. Clone this repository:
+The script runs through [uv](https://docs.astral.sh/uv/). It declares its own dependencies, and uv builds a separate environment for it on first use, so it works from any directory, whichever Python version or virtual environment is active there.
+
+1. Install uv, for example with `brew install uv`.
+
+2. Clone this repository:
    ```bash
    git clone <repository-url>
    cd slack-status-cli
    ```
 
-2. Install dependencies:
+3. Run it:
    ```bash
-   pip install -r requirements.txt
+   ./slack-status --help
    ```
 
-3. Make the script executable:
-   ```bash
-   chmod +x slack-status
-   ```
+The first run downloads `slack_sdk` and `PyYAML` into uv's cache, at the versions pinned in `slack-status.lock`. Later runs reuse that environment.
 
-The script runs with whichever `python3` is first on your `PATH`, so install the dependencies into that interpreter.
+Anything that runs the script outside your login shell, such as cron or launchd, needs `uv` on its `PATH`.
+
+### Without uv
+
+Install the dependencies into a Python of your choice and pass the script to that interpreter:
+
+```bash
+pip install -r requirements.txt
+python3 slack-status --help
+```
+
+Run this way, the script works only where that same `python3` is the active one.
 
 ## Setup
 
@@ -192,19 +204,25 @@ Every run sets presence and status in each workspace, including when those optio
 
 ### Common Issues
 
-1. **"No Slack tokens found"**
+1. **"env: uv: No such file or directory"**
+   - Install uv, or run the script as `python3 slack-status` after `pip install -r requirements.txt`.
+
+2. **"ModuleNotFoundError: No module named 'slack_sdk'"**
+   - This happens when the script is run as `python3 slack-status` with an interpreter that lacks the dependencies. Run `./slack-status` so uv supplies them, or install them into that interpreter.
+
+3. **"No Slack tokens found"**
    - Set the `SLACK_TOKENS` environment variable, pass a config file with `--config`, or put a `config.json` beside the script.
    - Check that the config file has a `tokens` list.
 
-2. **"missing_scope" errors**
+4. **"missing_scope" errors**
    - Your Slack app needs the scopes listed in Setup.
    - Reinstall the app to the workspace after adding scopes.
 
-3. **"invalid_auth" errors**
+5. **"invalid_auth" errors**
    - Check that your tokens are valid and have not been revoked.
    - Tokens must be user tokens, which start with `xoxp-`. Bot tokens do not work.
 
-4. **"too_long" errors**
+6. **"too_long" errors**
    - Slack limits status text to 100 characters, including the "until TIME" suffix that `--until` adds.
 
 ### Debug Mode
@@ -217,7 +235,7 @@ Every run sets presence and status in each workspace, including when those optio
 
 ## Development
 
-Install the development tools, which also installs the runtime dependencies:
+The tests import the script with your development interpreter, so that interpreter needs the runtime dependencies too. Install the development tools, which also installs them:
 
 ```bash
 pip install -r requirements-dev.txt
@@ -231,6 +249,13 @@ python3 -m ruff check slack-status tests
 ```
 
 The linter needs `slack-status` named explicitly, because the script has no `.py` extension. The whole tool lives in that one script, and `docs/prd.md` holds the requirements.
+
+Runtime dependencies are listed in two places: the `# /// script` block at the top of `slack-status`, which uv reads, and `requirements.txt`, which pip reads. A test checks that they match. After changing them, refresh the lock file:
+
+```bash
+uv lock --script slack-status            # after editing the dependency list
+uv lock --script slack-status --upgrade  # to move to newer versions
+```
 
 ## License
 
